@@ -6,7 +6,7 @@
 Usage:
 - Clone the QEmu repository, and clone this patch repository.
 - Use either: \
-`patch -d </path.to/qemu source> -p1 < </path.to/qemu-cdda-patch>` \
+`patch -d </path.to/qemu source> -p1 < </path.to/patch>` \
 or \
 `git apply --check </path.to/patch>` \
 `git apply </path.to/patch>` \
