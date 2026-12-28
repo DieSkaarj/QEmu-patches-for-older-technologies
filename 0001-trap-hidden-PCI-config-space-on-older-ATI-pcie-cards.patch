@@ -1,0 +1,107 @@
+From 82460095e93ad60c8c5d8a621f6f3e3cfaecb71c Mon Sep 17 00:00:00 2001
+From: DieSkaarj <spooky_molder@hotmail.com>
+Date: Mon, 28 Dec 2026 20:52:31 +0000
+Subject: [PATCH] trap hidden PCI config space on older ATI pcie cards
+
+Signed-off-by: DieSkaarj <spooky_molder@hotmail.com>
+---
+ hw/vfio/pci-quirks.c | 50 ++++++++++++++++++++++++++++++++++++++------
+ 1 file changed, 44 insertions(+), 6 deletions(-)
+
+diff --git a/hw/vfio/pci-quirks.c b/hw/vfio/pci-quirks.c
+index c789c105b9..526da223c7 100644
+--- a/hw/vfio/pci-quirks.c
++++ b/hw/vfio/pci-quirks.c
+@@ -202,6 +202,37 @@ static bool vfio_range_contained(uint64_t first1, uint64_t len1,
+ 
+ #define PCI_VENDOR_ID_ATI               0x1002
+ 
++/*
++ * Pre-HD (R300/R400/R500) ATI GPUs place their PCI config space mirror at
++ * offset 0xf00-0xfff inside their 64KB register BAR (BAR2 on the primary VGA
++ * function, BAR0 on the secondary 0x0380 display function), rather than at
++ * 0x4000 inside a >=128KB BAR2 as on newer Radeon HD cards.
++ */
++
++static bool vfio_ati_has_f00_mirror(VFIOPCIDevice *vdev, int nr)
++{
++    PCIDevice *pdev = PCI_DEVICE(vdev);
++
++    if (!vfio_pci_is(vdev, PCI_VENDOR_ID_ATI, PCI_ANY_ID)) {
++        return false;
++    }
++
++    /* Primary VGA function: 64KB MMIO register space on BAR2 */
++    if (vdev->vga && nr == 2 && vdev->bars[2].region.size == 64 * KiB) {
++        return true;
++    }
++
++    /* Secondary display controller function (class 0x0380): 64KB on BAR0 */
++    if (!vdev->vga && nr == 0 &&
++        pci_get_word(pdev->config + PCI_CLASS_DEVICE) ==
++            PCI_CLASS_DISPLAY_OTHER &&
++        vdev->bars[0].region.size == 64 * KiB) {
++        return true;
++    }
++
++    return false;
++}
++
+ /*
+  * Radeon HD cards (HD5450 & HD7850) report the upper byte of the I/O port BAR
+  * through VGA register 0x3c3.  On newer cards, the I/O port BAR is always
+@@ -407,6 +438,8 @@ static void vfio_probe_ati_bar4_quirk(VFIOPCIDevice *vdev, int nr)
+     VFIOQuirk *quirk;
+     VFIOConfigWindowQuirk *window;
+ 
++    bool mmio_mirror = vfio_ati_has_f00_mirror(vdev, 2);
++
+     /* This windows doesn't seem to be used except by legacy VGA code */
+     if (!vfio_pci_is(vdev, PCI_VENDOR_ID_ATI, PCI_ANY_ID) ||
+         !vdev->vga || nr != 4 || !vdev->bars[4].ioport) {
+@@ -420,8 +453,9 @@ static void vfio_probe_ati_bar4_quirk(VFIOPCIDevice *vdev, int nr)
+     window->address_offset = 0;
+     window->data_offset = 4;
+     window->nr_matches = 1;
+-    window->matches[0].match = 0x4000;
+-    window->matches[0].mask = vdev->config_size - 1;
++    window->matches[0].match = mmio_mirror ? 0xf00 : 0x4000;
++    window->matches[0].mask = mmio_mirror ? PCI_CONFIG_SPACE_SIZE - 1 :
++                                            vdev->config_size - 1;
+     window->bar = nr;
+     window->addr_mem = &quirk->mem[0];
+     window->data_mem = &quirk->mem[1];
+@@ -453,9 +487,11 @@ static void vfio_probe_ati_bar2_quirk(VFIOPCIDevice *vdev, int nr)
+     VFIOQuirk *quirk;
+     VFIOConfigMirrorQuirk *mirror;
+ 
+-    /* Only enable on newer devices where BAR2 is 64bit */
++    bool mmio_mirror = vfio_ati_has_f00_mirror(vdev, nr);
++
+     if (!vfio_pci_is(vdev, PCI_VENDOR_ID_ATI, PCI_ANY_ID) ||
+-        !vdev->vga || nr != 2 || !vdev->bars[2].mem64) {
++        !vdev->bars[nr].mem64 ||
++        !(mmio_mirror || (vdev->vga && nr == 2))) {
+         return;
+     }
+ 
+@@ -463,12 +499,14 @@ static void vfio_probe_ati_bar2_quirk(VFIOPCIDevice *vdev, int nr)
+     mirror = quirk->data = g_malloc0(sizeof(*mirror));
+     mirror->mem = quirk->mem;
+     mirror->vdev = vdev;
+-    mirror->offset = 0x4000;
++    mirror->offset = mmio_mirror ? 0xf00 : 0x4000;
+     mirror->bar = nr;
+ 
+     memory_region_init_io(mirror->mem, OBJECT(vdev),
+                           &vfio_generic_mirror_quirk, mirror,
+-                          "vfio-ati-bar2-4000-quirk", PCI_CONFIG_SPACE_SIZE);
++                          mmio_mirror ? "vfio-ati-bar2-f00-quirk" :
++			                "vfio-ati-bar2-4000-quirk",
++                          PCI_CONFIG_SPACE_SIZE);
+     memory_region_add_subregion_overlap(vdev->bars[nr].region.mem,
+                                         mirror->offset, mirror->mem, 1);
+ 
+-- 
+2.56.1
+
