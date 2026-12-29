@@ -1,7 +1,7 @@
 # QEmu patches for older technologies
 
 - **0001-hw-scsi-add-legacy-CD-DA-and-SCSI-2-support-for-scsi** - adds command definitions and transfer length handling for legacy SCSI-2 CD-DA audio commands in scsi-generic so pre-MMC-5 guest drivers can control audio playback on passed-through optical drives.
-- **0001-trap-hidden-PCI-config-space-on-older-ATI-pcie-cards** - detects ATI cards with a 64KB BAR register and traps the hidden PCI mirror, redirecting it to QEmu's virtual space, and configures BAR4 appropriately.
+- **0001-trap-hidden-PCI-config-space-on-older-ATI-pcie-cards** - detects ATI cards with a 64KB BAR register and traps the hidden PCI mirror, redirecting it to QEmu's virtual space, and configures BARs 2 & 4 appropriately.
 
 Usage:
 - Clone the QEmu repository, and clone this patch repository.
